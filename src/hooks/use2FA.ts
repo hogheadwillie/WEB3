@@ -1,41 +1,77 @@
 import { useState, useEffect, useCallback } from 'react';
-import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { supabase } from '../lib/supabase';
 import { User } from '@supabase/supabase-js';
+import { useAuthContext } from '../contexts/AuthContext';
 
+/**
+ * Two-factor settings as the browser is allowed to see them.
+ *
+ * The shared secret and the backup-code hashes are deliberately absent: they are
+ * never selected by the client and all verification happens server-side in the
+ * `setup-2fa` / `verify-2fa` functions.
+ */
 export interface TwoFactorSettings {
-  id: string;
   user_id: string;
-  secret: string;
   is_enabled: boolean;
-  backup_codes: string[];
-  created_at: string;
-  updated_at: string;
+  updated_at: string | null;
 }
 
-async function hashBackupCode(code: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(code);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hashBuffer))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
+const GENERIC_SETUP_ERROR = 'We could not complete that two-factor change. Please try again.';
+const GENERIC_CODE_ERROR = 'That code is not valid. Please try again.';
+
+type SetupAction = 'start' | 'confirm' | 'regenerate' | 'disable';
+
+async function callSetupFunction(action: SetupAction, payload: Record<string, unknown> = {}) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+
+  if (!accessToken) {
+    throw new Error(GENERIC_SETUP_ERROR);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/setup-2fa`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ action, ...payload }),
+    });
+  } catch (error) {
+    console.error('2FA setup request failed:', error);
+    throw new Error(GENERIC_SETUP_ERROR);
+  }
+
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (!response.ok) {
+    console.error('2FA setup rejected:', response.status, body);
+    throw new Error(response.status === 400 ? GENERIC_CODE_ERROR : GENERIC_SETUP_ERROR);
+  }
+
+  return body ?? {};
 }
 
-async function hashBackupCodes(codes: string[]): Promise<string[]> {
-  return Promise.all(codes.map(hashBackupCode));
-}
+export const use2FA = (userOverride?: User | null) => {
+  const context = useAuthContext();
+  const user = userOverride !== undefined ? userOverride : context.user;
 
-export const use2FA = (user: User | null) => {
   const [settings, setSettings] = useState<TwoFactorSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
-  const [secret, setSecret] = useState<string>('');
   const [backupCodes, setBackupCodes] = useState<string[]>([]);
 
   const fetchSettings = useCallback(async () => {
     if (!user) {
+      setSettings(null);
       setLoading(false);
       return;
     }
@@ -43,181 +79,62 @@ export const use2FA = (user: User | null) => {
     try {
       const { data, error } = await supabase
         .from('user_2fa_settings')
-        .select('*')
+        .select('user_id, is_enabled, updated_at')
         .eq('user_id', user.id)
         .maybeSingle();
 
       if (error) throw error;
 
-      setSettings(data);
+      setSettings(data as TwoFactorSettings | null);
     } catch (error) {
       console.error('Error fetching 2FA settings:', error);
+      setSettings(null);
     } finally {
       setLoading(false);
     }
   }, [user]);
 
-  const generateSecret = useCallback(() => {
-    const newSecret = authenticator.generateSecret();
-    setSecret(newSecret);
-    return newSecret;
-  }, []);
-
-  const generateQRCode = useCallback(async (secretToUse: string) => {
-    if (!user?.email) return '';
-
-    const serviceName = 'QuantumSecure';
-    const otpauth = authenticator.keyuri(user.email, serviceName, secretToUse);
+  /**
+   * Asks the server to mint a secret and hand back only a provisioning URI. The
+   * secret itself never reaches this code, so it cannot be read out of the page.
+   */
+  const startSetup = useCallback(async () => {
+    const body = await callSetupFunction('start');
+    const otpauthUrl = typeof body.otpauthUrl === 'string' ? body.otpauthUrl : '';
+    if (!otpauthUrl) throw new Error(GENERIC_SETUP_ERROR);
 
     try {
-      const qrCodeDataUrl = await QRCode.toDataURL(otpauth);
-      setQrCodeUrl(qrCodeDataUrl);
-      return qrCodeDataUrl;
+      const dataUrl = await QRCode.toDataURL(otpauthUrl);
+      setQrCodeUrl(dataUrl);
     } catch (error) {
       console.error('Error generating QR code:', error);
-      return '';
+      throw new Error(GENERIC_SETUP_ERROR);
     }
-  }, [user]);
 
-  const generateBackupCodes = useCallback(() => {
-    const codes: string[] = [];
-    for (let i = 0; i < 10; i++) {
-      const bytes = new Uint8Array(8);
-      crypto.getRandomValues(bytes);
-      const code = Array.from(bytes)
-        .map(b => b.toString(36).padStart(2, '0'))
-        .join('')
-        .substring(0, 8)
-        .toUpperCase();
-      codes.push(code);
-    }
-    return codes;
+    return otpauthUrl;
   }, []);
 
-  const verifyToken = useCallback((token: string, secretOverride?: string) => {
-    const secretToUse = secretOverride || settings?.secret;
-    if (!secretToUse) return false;
-
-    try {
-      return authenticator.verify({ token, secret: secretToUse });
-    } catch (error) {
-      console.error('Error verifying token:', error);
-      return false;
-    }
-  }, [settings]);
-
-  const verifyBackupCode = useCallback(async (code: string) => {
-    if (!settings || !user) return false;
-
-    const normalizedCode = code.toUpperCase().trim();
-    const hashedInput = await hashBackupCode(normalizedCode);
-    const isValidCode = settings.backup_codes.includes(hashedInput);
-
-    if (isValidCode) {
-      try {
-        const updatedCodes = settings.backup_codes.filter(c => c !== hashedInput);
-        const { error } = await supabase
-          .from('user_2fa_settings')
-          .update({ backup_codes: updatedCodes })
-          .eq('user_id', user.id)
-          .eq('backup_codes', settings.backup_codes);
-
-        if (error) {
-          if (error.code === 'PGRST116' || error.code === '23505') {
-            return false;
-          }
-          throw error;
-        }
-
-        setSettings(prev => prev ? { ...prev, backup_codes: updatedCodes } : null);
-        return true;
-      } catch (error) {
-        console.error('Error updating backup codes:', error);
-        return false;
-      }
-    }
-
-    return false;
-  }, [settings, user]);
-
-  const enable2FA = useCallback(async (secretToUse: string, token: string) => {
-    if (!user) throw new Error('User not authenticated');
-
-    if (!authenticator.verify({ token, secret: secretToUse })) {
-      throw new Error('Invalid verification code');
-    }
-
-    const codes = generateBackupCodes();
-    const hashedCodes = await hashBackupCodes(codes);
-
-    try {
-      const { data, error } = await supabase
-        .from('user_2fa_settings')
-        .upsert({
-          user_id: user.id,
-          secret: secretToUse,
-          is_enabled: true,
-          backup_codes: hashedCodes
-        }, { onConflict: 'user_id' })
-        .select()
-        .single();
-
-      if (error) throw error;
-
-      setSettings(data);
-      setBackupCodes(codes);
-      return data;
-    } catch (error) {
-      console.error('Error enabling 2FA:', error);
-      throw error;
-    }
-  }, [user, generateBackupCodes]);
+  const confirmSetup = useCallback(async (code: string) => {
+    const body = await callSetupFunction('confirm', { code });
+    const codes = Array.isArray(body.backupCodes) ? (body.backupCodes as string[]) : [];
+    setBackupCodes(codes);
+    await fetchSettings();
+    return codes;
+  }, [fetchSettings]);
 
   const disable2FA = useCallback(async () => {
-    if (!user) throw new Error('User not authenticated');
-
-    try {
-      const { error } = await supabase
-        .from('user_2fa_settings')
-        .delete()
-        .eq('user_id', user.id);
-
-      if (error) throw error;
-
-      setSettings(null);
-      setSecret('');
-      setQrCodeUrl('');
-      setBackupCodes([]);
-    } catch (error) {
-      console.error('Error disabling 2FA:', error);
-      throw error;
-    }
-  }, [user]);
+    await callSetupFunction('disable');
+    setSettings(null);
+    setQrCodeUrl('');
+    setBackupCodes([]);
+  }, []);
 
   const regenerateBackupCodes = useCallback(async () => {
-    if (!user || !settings) throw new Error('2FA not enabled');
-
-    const newCodes = generateBackupCodes();
-    const hashedCodes = await hashBackupCodes(newCodes);
-
-    try {
-      const { data, error } = await supabase
-        .from('user_2fa_settings')
-        .update({ backup_codes: hashedCodes })
-        .eq('user_id', user.id)
-        .select()
-        .single();
-
-      if (error) throw error;
-
-      setSettings(data);
-      setBackupCodes(newCodes);
-      return newCodes;
-    } catch (error) {
-      console.error('Error regenerating backup codes:', error);
-      throw error;
-    }
-  }, [user, settings, generateBackupCodes]);
+    const body = await callSetupFunction('regenerate');
+    const codes = Array.isArray(body.backupCodes) ? (body.backupCodes as string[]) : [];
+    setBackupCodes(codes);
+    return codes;
+  }, []);
 
   useEffect(() => {
     fetchSettings();
@@ -227,16 +144,12 @@ export const use2FA = (user: User | null) => {
     settings,
     loading,
     qrCodeUrl,
-    secret,
     backupCodes,
     isEnabled: settings?.is_enabled || false,
-    generateSecret,
-    generateQRCode,
-    verifyToken,
-    verifyBackupCode,
-    enable2FA,
+    startSetup,
+    confirmSetup,
     disable2FA,
     regenerateBackupCodes,
-    fetchSettings
+    fetchSettings,
   };
 };

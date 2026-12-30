@@ -35,26 +35,38 @@ export const SignupPage: React.FC = () => {
       return;
     }
 
-    if (formData.password.length < 6) {
-      setError('Password must be at least 6 characters long');
+    if (formData.password.length < 12) {
+      setError('Password must be at least 12 characters long');
+      return;
+    }
+
+    const hasLower = /[a-z]/.test(formData.password);
+    const hasUpper = /[A-Z]/.test(formData.password);
+    const hasDigit = /[0-9]/.test(formData.password);
+    const hasSymbol = /[^A-Za-z0-9]/.test(formData.password);
+    if (!hasLower || !hasUpper || !hasDigit || !hasSymbol) {
+      setError('Password must include upper and lower case letters, a number and a symbol');
       return;
     }
 
     setIsLoading(true);
 
     try {
-      const { data, error } = await signUp(formData.email, formData.password);
-      
+      const { error } = await signUp(formData.email, formData.password);
+
       if (error) {
-        setError(error.message);
-      } else if (data.user) {
-        setSuccess('Account created successfully! You can now sign in.');
-        setTimeout(() => {
-          navigate('/');
-        }, 2000);
+        console.error('Sign up failed', error);
       }
-    } catch (err: any) {
-      setError(err.message || 'An error occurred during signup');
+
+      // The same confirmation is shown whether or not the address was already
+      // registered, so this form cannot be used to discover existing accounts.
+      setSuccess('If that address can be used, your account is ready. You can now sign in.');
+      setTimeout(() => {
+        navigate('/login');
+      }, 2000);
+    } catch (err: unknown) {
+      console.error('Sign up failed', err);
+      setSuccess('If that address can be used, your account is ready. You can now sign in.');
     } finally {
       setIsLoading(false);
     }
