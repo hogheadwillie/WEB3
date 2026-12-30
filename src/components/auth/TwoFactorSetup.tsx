@@ -10,12 +10,16 @@ interface TwoFactorSetupProps {
 
 export const TwoFactorSetup: React.FC<TwoFactorSetupProps> = ({ onComplete, onCancel }) => {
   const {
+    settings,
     loading,
     qrCodeUrl,
+    secret,
     backupCodes,
     isEnabled,
-    startSetup,
-    confirmSetup,
+    generateSecret,
+    generateQRCode,
+    verifyToken,
+    enable2FA,
     disable2FA,
     regenerateBackupCodes
   } = use2FA();
@@ -25,6 +29,7 @@ export const TwoFactorSetup: React.FC<TwoFactorSetupProps> = ({ onComplete, onCa
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [currentSecret, setCurrentSecret] = useState('');
 
   useEffect(() => {
     if (isEnabled) {
@@ -35,31 +40,29 @@ export const TwoFactorSetup: React.FC<TwoFactorSetupProps> = ({ onComplete, onCa
   }, [isEnabled]);
 
   const handleStartSetup = async () => {
-    setIsProcessing(true);
-    setError(null);
     try {
-      await startSetup();
+      const newSecret = generateSecret();
+      setCurrentSecret(newSecret);
+      await generateQRCode(newSecret);
       setStep('verify');
-    } catch (err: any) {
-      setError(err?.message || 'Failed to start two-factor setup');
-    } finally {
-      setIsProcessing(false);
+    } catch (err) {
+      setError('Failed to generate setup code');
     }
   };
 
   const handleVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verificationCode.trim()) return;
+    if (!verificationCode.trim() || !currentSecret) return;
 
     setIsProcessing(true);
     setError(null);
 
     try {
-      await confirmSetup(verificationCode.trim());
+      await enable2FA(currentSecret, verificationCode.trim());
       setSuccess('2FA has been successfully enabled!');
       setStep('backup');
     } catch (err: any) {
-      setError(err?.message || 'That code is not valid. Please try again.');
+      setError(err.message || 'Invalid verification code');
     } finally {
       setIsProcessing(false);
     }
@@ -92,7 +95,6 @@ export const TwoFactorSetup: React.FC<TwoFactorSetupProps> = ({ onComplete, onCa
     try {
       await regenerateBackupCodes();
       setSuccess('New backup codes generated');
-      setStep('backup');
     } catch (err: any) {
       setError(err.message || 'Failed to regenerate backup codes');
     } finally {
@@ -190,10 +192,9 @@ export const TwoFactorSetup: React.FC<TwoFactorSetupProps> = ({ onComplete, onCa
             <div className="flex space-x-4">
               <button
                 onClick={handleStartSetup}
-                disabled={isProcessing}
-                className="flex-1 py-3 bg-gradient-to-r from-purple-500 to-cyan-500 text-white rounded-lg hover:from-purple-600 hover:to-cyan-600 transition-all duration-200 font-medium disabled:opacity-50"
+                className="flex-1 py-3 bg-gradient-to-r from-purple-500 to-cyan-500 text-white rounded-lg hover:from-purple-600 hover:to-cyan-600 transition-all duration-200 font-medium"
               >
-                {isProcessing ? 'Preparing...' : 'Set Up 2FA'}
+                Set Up 2FA
               </button>
               {onCancel && (
                 <button
@@ -232,9 +233,17 @@ export const TwoFactorSetup: React.FC<TwoFactorSetupProps> = ({ onComplete, onCa
                 </div>
               )}
               <p className="text-sm text-gray-400">
-                Scan the code above with your authenticator app, then enter the 6-digit
-                code it shows to finish setup.
+                Can't scan? Enter this code manually:
               </p>
+              <div className="mt-2 p-3 bg-gray-900/50 rounded-lg border border-gray-600/20">
+                <code className="text-cyan-400 text-sm break-all">{currentSecret}</code>
+                <button
+                  onClick={() => copyToClipboard(currentSecret)}
+                  className="ml-2 p-1 text-gray-400 hover:text-cyan-400 transition-colors"
+                >
+                  <Copy className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div>
@@ -374,13 +383,14 @@ export const TwoFactorSetup: React.FC<TwoFactorSetupProps> = ({ onComplete, onCa
               </button>
             </div>
 
-            <div className="bg-gray-900/50 rounded-lg p-4 border border-gray-600/20">
-              <h3 className="text-white font-medium mb-2">Backup Codes</h3>
-              <p className="text-gray-400 text-sm">
-                Backup codes are stored securely and cannot be shown again. Regenerate them
-                if you have lost the copy you saved.
-              </p>
-            </div>
+            {settings?.backup_codes && settings.backup_codes.length > 0 && (
+              <div className="bg-gray-900/50 rounded-lg p-4 border border-gray-600/20">
+                <h3 className="text-white font-medium mb-2">Backup Codes Status</h3>
+                <p className="text-gray-400 text-sm">
+                  You have {settings.backup_codes.length} unused backup codes remaining.
+                </p>
+              </div>
+            )}
           </div>
         </motion.div>
       )}

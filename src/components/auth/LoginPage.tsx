@@ -28,16 +28,15 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const { error } = await signIn(formData.email, formData.password);
-
+      const { data, error } = await signIn(formData.email, formData.password);
+      
       if (error) {
-        setError('Invalid email or password.');
-      } else {
+        setError(error.message);
+      } else if (data.user) {
         navigate('/');
       }
-    } catch (err: unknown) {
-      console.error('Sign in failed', err);
-      setError('We could not sign you in. Please try again.');
+    } catch (err: any) {
+      setError(err.message || 'An error occurred during login');
     } finally {
       setIsLoading(false);
     }

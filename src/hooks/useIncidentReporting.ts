@@ -3,8 +3,6 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from './useAuth';
 import { SecurityIncident, IncidentComment, IncidentStats } from '../types';
 
-const GENERIC_ERROR = 'Something went wrong. Please try again.';
-
 export const useIncidentReporting = () => {
   const { user } = useAuth();
   const [incidents, setIncidents] = useState<SecurityIncident[]>([]);
@@ -52,8 +50,7 @@ export const useIncidentReporting = () => {
       
       setStats(newStats);
     } catch (err: any) {
-      console.error('Failed to load incidents:', err);
-      setError(GENERIC_ERROR);
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -81,8 +78,7 @@ export const useIncidentReporting = () => {
         [incidentId]: commentsWithUserInfo
       }));
     } catch (err: unknown) {
-      console.error('Failed to load incident details:', err);
-      setError(GENERIC_ERROR);
+      setError(err instanceof Error ? err.message : 'An unknown error occurred');
     }
   }, [user]);
 
@@ -104,8 +100,8 @@ export const useIncidentReporting = () => {
       await fetchIncidents();
       return data;
     } catch (err: unknown) {
-      console.error('Incident operation failed:', err);
-      setError(GENERIC_ERROR);
+      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
+      setError(msg);
       throw err;
     }
   }, [user, fetchIncidents]);
@@ -131,8 +127,8 @@ export const useIncidentReporting = () => {
 
       await fetchIncidents();
     } catch (err: unknown) {
-      console.error('Incident operation failed:', err);
-      setError(GENERIC_ERROR);
+      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
+      setError(msg);
       throw err;
     }
   }, [user, fetchIncidents]);
@@ -154,8 +150,8 @@ export const useIncidentReporting = () => {
 
       await fetchComments(incidentId);
     } catch (err: unknown) {
-      console.error('Incident operation failed:', err);
-      setError(GENERIC_ERROR);
+      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
+      setError(msg);
       throw err;
     }
   }, [user, fetchComments]);
@@ -173,8 +169,8 @@ export const useIncidentReporting = () => {
 
       await fetchIncidents();
     } catch (err: unknown) {
-      console.error('Incident operation failed:', err);
-      setError(GENERIC_ERROR);
+      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
+      setError(msg);
       throw err;
     }
   }, [user, fetchIncidents]);
@@ -192,8 +188,8 @@ export const useIncidentReporting = () => {
 
       await fetchIncidents();
     } catch (err: unknown) {
-      console.error('Incident operation failed:', err);
-      setError(GENERIC_ERROR);
+      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
+      setError(msg);
       throw err;
     }
   }, [user, fetchIncidents]);

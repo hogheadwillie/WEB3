@@ -6,30 +6,6 @@ export { QuantumState };
 interface Env {
   QUANTUM_STATE: DurableObjectNamespace;
   CACHE: KVNamespace;
-  /** Shared secret required on every API call. Configured as a Worker secret. */
-  API_TOKEN?: string;
-}
-
-/**
- * Every route below reads or writes shared edge state, so each request has to
- * prove it comes from the application rather than from an anonymous caller.
- * A missing server-side secret fails closed instead of allowing the request.
- */
-function isAuthorized(request: Request, env: Env): boolean {
-  const expected = env.API_TOKEN;
-  if (!expected) return false;
-
-  const header = request.headers.get('Authorization');
-  if (!header || !header.startsWith('Bearer ')) return false;
-
-  const provided = header.slice('Bearer '.length).trim();
-  if (provided.length !== expected.length) return false;
-
-  let mismatch = 0;
-  for (let i = 0; i < expected.length; i += 1) {
-    mismatch |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
-  }
-  return mismatch === 0;
 }
 
 export default {
@@ -45,13 +21,6 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: corsHeaders });
-    }
-
-    if (url.pathname.startsWith('/api/') && !isAuthorized(request, env)) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
     }
 
     // Security monitoring endpoint
@@ -100,10 +69,8 @@ async function handleSecurityAPI(request: Request, env: Env, corsHeaders: Record
       ]
     };
 
-    // Cache results for 5 minutes under a bounded key: one entry per 5 minute
-    // window, so repeated calls overwrite instead of growing the store forever.
-    const window = Math.floor(Date.now() / 300000);
-    await env.CACHE.put(`scan:${window}`, JSON.stringify(scanResults), {
+    // Cache results for 5 minutes
+    await env.CACHE.put(`scan:${Date.now()}`, JSON.stringify(scanResults), {
       expirationTtl: 300
     });
 

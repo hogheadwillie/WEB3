@@ -41,7 +41,7 @@ Deno.serve(async (req) => {
       event = await stripe.webhooks.constructEventAsync(body, signature, stripeWebhookSecret);
     } catch (error: any) {
       console.error(`Webhook signature verification failed: ${error.message}`);
-      return new Response('Invalid signature', { status: 400 });
+      return new Response(`Webhook signature verification failed: ${error.message}`, { status: 400 });
     }
 
     EdgeRuntime.waitUntil(handleEvent(event));
@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
     return Response.json({ received: true });
   } catch (error: any) {
     console.error('Error processing webhook:', error);
-    return Response.json({ error: 'Webhook processing failed' }, { status: 500 });
+    return Response.json({ error: error.message }, { status: 500 });
   }
 });
 
@@ -152,8 +152,6 @@ async function syncCustomerFromStripe(customerId: string) {
         console.error('Error updating subscription status:', noSubError);
         throw new Error('Failed to update subscription status in database');
       }
-
-      return;
     }
 
     // assumes that a customer can only have a single subscription

@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Smartphone, Key, AlertCircle } from 'lucide-react';
+import { Shield, Smartphone, Key, AlertCircle } from 'lucide-react';
+import { use2FA } from '../../hooks/use2FA';
 
 interface TwoFactorLoginProps {
-  onVerify: (code: string, useBackupCode: boolean) => Promise<{ error: { message: string } | null }>;
+  onVerified: () => void;
   onCancel: () => void;
   userEmail: string;
 }
 
-export const TwoFactorLogin: React.FC<TwoFactorLoginProps> = ({ onVerify, onCancel, userEmail }) => {
+export const TwoFactorLogin: React.FC<TwoFactorLoginProps> = ({ onVerified, onCancel, userEmail }) => {
+  const { verifyToken, verifyBackupCode, settings } = use2FA();
   const [verificationCode, setVerificationCode] = useState('');
   const [useBackupCode, setUseBackupCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,13 +24,26 @@ export const TwoFactorLogin: React.FC<TwoFactorLoginProps> = ({ onVerify, onCanc
     setError(null);
 
     try {
-      const { error: verifyError } = await onVerify(verificationCode.trim(), useBackupCode);
-      if (verifyError) {
-        setError(verifyError.message);
+      let isValid = false;
+
+      if (useBackupCode) {
+        isValid = await verifyBackupCode(verificationCode.trim());
+        if (!isValid) {
+          setError('Invalid backup code');
+        }
+      } else {
+        isValid = verifyToken(verificationCode.trim());
+        if (!isValid) {
+          setError('Invalid verification code');
+        }
       }
-    } catch (err) {
-      console.error('2FA verification failed', err);
-      setError('We could not verify that code. Please try again.');
+
+      if (isValid) {
+        await onVerified();
+      }
+
+    } catch (err: any) {
+      setError(err.message || 'Verification failed');
     } finally {
       setIsVerifying(false);
     }
@@ -85,7 +100,7 @@ export const TwoFactorLogin: React.FC<TwoFactorLoginProps> = ({ onVerify, onCanc
               onChange={(e) => setVerificationCode(e.target.value)}
               placeholder={useBackupCode ? 'Enter backup code' : 'Enter 6-digit code'}
               className="w-full px-4 py-3 bg-gray-900/50 border border-gray-600 rounded-lg focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 text-white placeholder-gray-400 text-center text-lg tracking-widest"
-              maxLength={useBackupCode ? 16 : 6}
+              maxLength={useBackupCode ? 8 : 6}
               required
               autoComplete="one-time-code"
             />
@@ -127,10 +142,10 @@ export const TwoFactorLogin: React.FC<TwoFactorLoginProps> = ({ onVerify, onCanc
           </div>
         </form>
 
-        {useBackupCode && (
+        {settings?.backup_codes && settings.backup_codes.length === 0 && useBackupCode && (
           <div className="mt-4 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
             <p className="text-yellow-400 text-sm text-center">
-              Each backup code can only be used once.
+              You have no backup codes remaining. Please use your authenticator app.
             </p>
           </div>
         )}

@@ -148,29 +148,8 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 };
 
-const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, loading } = useAuth();
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-gray-900 via-blue-900/20 to-purple-900/20 flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-gray-400">Loading...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return <>{children}</>;
-};
-
 function App() {
-  const { user, loading, requires2FA, pendingEmail, complete2FALogin, cancel2FALogin } = useAuth();
+  const { user, loading, requires2FA, pendingUser, complete2FALogin, cancel2FALogin } = useAuth();
 
   if (loading) {
     return (
@@ -183,12 +162,13 @@ function App() {
     );
   }
 
-  if (requires2FA) {
+  if (requires2FA && pendingUser) {
     return (
       <TwoFactorLogin
-        onVerify={complete2FALogin}
+        onVerified={complete2FALogin}
         onCancel={cancel2FALogin}
-        userEmail={pendingEmail || ''}
+        userEmail={pendingUser?.email || ''}
+        pendingUser={pendingUser}
       />
     );
   }
@@ -198,36 +178,25 @@ function App() {
       <Routes>
         <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
         <Route path="/signup" element={user ? <Navigate to="/" replace /> : <SignupPage />} />
-        <Route path="/success" element={<RequireAuth><SuccessPage /></RequireAuth>} />
-        <Route
-          path="/documentation"
-          element={
-            <RequireAuth>
-              <AppLayout><DocumentationPage /></AppLayout>
-            </RequireAuth>
-          }
-        />
+        <Route path="/success" element={<SuccessPage />} />
+        <Route path="/documentation" element={<AppLayout><DocumentationPage /></AppLayout>} />
         <Route
           path="/"
           element={
-            <RequireAuth>
-              <AppLayout>
-                <Dashboard />
-              </AppLayout>
-            </RequireAuth>
+            <AppLayout>
+              <Dashboard />
+            </AppLayout>
           }
         />
         <Route
           path="/pricing"
           element={
-            <RequireAuth>
-              <AppLayout>
-                <PricingPage />
-              </AppLayout>
-            </RequireAuth>
+            <AppLayout>
+              <PricingPage />
+            </AppLayout>
           }
         />
-        <Route path="*" element={<Navigate to={user ? '/' : '/login'} replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Router>
   );

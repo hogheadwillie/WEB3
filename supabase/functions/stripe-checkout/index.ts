@@ -11,38 +11,12 @@ const stripe = new Stripe(stripeSecret, {
   },
 });
 
-// Allowlist of prices this application is permitted to sell. Anything else is
-// rejected so a caller cannot substitute a price of their own choosing.
-const ALLOWED_PRICE_IDS = new Set(['price_1S1XvP3Q3A8giusRTENwkc12']);
-
-// Redirect targets are restricted to paths on the app's own origin so the
-// checkout flow cannot be used to bounce a user to an attacker's site.
-const ALLOWED_REDIRECT_PATHS = new Set(['/success', '/pricing', '/']);
-const APP_ORIGIN = Deno.env.get('APP_ORIGIN') ?? '';
-
-function resolveRedirect(raw: string, origin: string): string | null {
-  let path = raw;
-  if (/^https?:\/\//i.test(raw)) {
-    try {
-      const parsed = new URL(raw);
-      if (origin && parsed.origin !== origin) return null;
-      path = parsed.pathname;
-    } catch {
-      return null;
-    }
-  }
-  if (!path.startsWith('/')) return null;
-  const clean = path.split('?')[0].split('#')[0];
-  if (!ALLOWED_REDIRECT_PATHS.has(clean)) return null;
-  return `${origin}${clean}`;
-}
-
 // Helper function to create responses with CORS headers
 function corsResponse(body: string | object | null, status = 200) {
   const headers = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': '*',
   };
 
   // For 204 No Content, don't include Content-Type or body
@@ -82,39 +56,22 @@ Deno.serve(async (req) => {
     );
 
     if (error) {
-      return corsResponse({ error: 'Invalid request' }, 400);
+      return corsResponse({ error }, 400);
     }
 
-    if (!ALLOWED_PRICE_IDS.has(price_id)) {
-      return corsResponse({ error: 'Invalid request' }, 400);
-    }
-
-    const requestOrigin = APP_ORIGIN || req.headers.get('origin') || '';
-    const safeSuccessUrl = resolveRedirect(success_url, requestOrigin);
-    const safeCancelUrl = resolveRedirect(cancel_url, requestOrigin);
-
-    if (!safeSuccessUrl || !safeCancelUrl) {
-      return corsResponse({ error: 'Invalid request' }, 400);
-    }
-
-    const authHeader = req.headers.get('Authorization');
-
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return corsResponse({ error: 'Authentication required' }, 401);
-    }
-
-    const token = authHeader.slice('Bearer '.length).trim();
+    const authHeader = req.headers.get('Authorization')!;
+    const token = authHeader.replace('Bearer ', '');
     const {
       data: { user },
       error: getUserError,
     } = await supabase.auth.getUser(token);
 
     if (getUserError) {
-      return corsResponse({ error: 'Authentication required' }, 401);
+      return corsResponse({ error: 'Failed to authenticate user' }, 401);
     }
 
     if (!user) {
-      return corsResponse({ error: 'Authentication required' }, 401);
+      return corsResponse({ error: 'User not found' }, 404);
     }
 
     const { data: customer, error: getCustomerError } = await supabase
@@ -214,7 +171,7 @@ Deno.serve(async (req) => {
           if (createSubscriptionError) {
             console.error('Failed to create subscription record for existing customer', createSubscriptionError);
 
-            return corsResponse({ error: 'Unable to start checkout. Please try again.' }, 500);
+            return corsResponse({ error: 'Failed to create subscription record for existing customer' }, 500);
           }
         }
       }
@@ -231,16 +188,16 @@ Deno.serve(async (req) => {
         },
       ],
       mode,
-      success_url: safeSuccessUrl,
-      cancel_url: safeCancelUrl,
+      success_url,
+      cancel_url,
     });
 
     console.log(`Created checkout session ${session.id} for customer ${customerId}`);
 
     return corsResponse({ sessionId: session.id, url: session.url });
   } catch (error: any) {
-    console.error(`Checkout error: ${error?.message ?? error}`);
-    return corsResponse({ error: 'Unable to start checkout. Please try again.' }, 500);
+    console.error(`Checkout error: ${error.message}`);
+    return corsResponse({ error: error.message }, 500);
   }
 });
 
