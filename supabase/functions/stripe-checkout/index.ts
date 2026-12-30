@@ -11,6 +11,39 @@ const stripe = new Stripe(stripeSecret, {
   },
 });
 
+// Prices the server is willing to charge for. A caller can only name a price
+// that appears here, so they cannot substitute a cheaper or unrelated one.
+const ALLOWED_PRICES: Record<string, { mode: 'payment' | 'subscription' }> = {
+  price_1S1XvP3Q3A8giusRTENwkc12: { mode: 'subscription' },
+};
+
+// Redirect targets must belong to this application. Without this a caller can
+// have Stripe send the customer to a site they control after payment.
+function isAllowedRedirect(rawUrl: string, requestOrigin: string | null): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+    return false;
+  }
+
+  const configured = (Deno.env.get('ALLOWED_REDIRECT_ORIGINS') ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  if (configured.length > 0) {
+    return configured.includes(parsed.origin);
+  }
+
+  // Fall back to the origin the browser actually called us from.
+  return requestOrigin !== null && parsed.origin === requestOrigin;
+}
+
 // Helper function to create responses with CORS headers
 function corsResponse(body: string | object | null, status = 200) {
   const headers = {
@@ -59,8 +92,21 @@ Deno.serve(async (req) => {
       return corsResponse({ error }, 400);
     }
 
-    const authHeader = req.headers.get('Authorization')!;
-    const token = authHeader.replace('Bearer ', '');
+    const allowedPrice = ALLOWED_PRICES[price_id];
+    if (!allowedPrice || allowedPrice.mode !== mode) {
+      return corsResponse({ error: 'Invalid price' }, 400);
+    }
+
+    const requestOrigin = req.headers.get('Origin');
+    if (!isAllowedRedirect(success_url, requestOrigin) || !isAllowedRedirect(cancel_url, requestOrigin)) {
+      return corsResponse({ error: 'Invalid redirect URL' }, 400);
+    }
+
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return corsResponse({ error: 'Not authenticated' }, 401);
+    }
+    const token = authHeader.slice('Bearer '.length);
     const {
       data: { user },
       error: getUserError,
@@ -196,8 +242,10 @@ Deno.serve(async (req) => {
 
     return corsResponse({ sessionId: session.id, url: session.url });
   } catch (error: any) {
-    console.error(`Checkout error: ${error.message}`);
-    return corsResponse({ error: error.message }, 500);
+    // Logged server-side only: the internal message can expose schema and
+    // configuration detail to whoever called the endpoint.
+    console.error(`Checkout error: ${error?.message ?? error}`);
+    return corsResponse({ error: 'Unable to start checkout. Please try again.' }, 500);
   }
 });
 

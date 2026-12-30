@@ -75,14 +75,23 @@ export const useAuth = () => {
   }, [check2FARequired]);
 
   const complete2FALogin = useCallback(async () => {
-    // Re-enable onAuthStateChange and set the user from the existing session
+    // Only promoted once the server-side verify-2fa function has accepted the
+    // code and a live session still exists. The real enforcement is server-side;
+    // this keeps the client from being promoted on a stale or absent session.
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) {
+      skipAuthChangeRef.current = false;
+      setRequires2FA(false);
+      setPendingUser(null);
+      setUser(null);
+      return;
+    }
+
     skipAuthChangeRef.current = false;
     setRequires2FA(false);
-    if (pendingUser) {
-      setUser(pendingUser);
-      setPendingUser(null);
-    }
-  }, [pendingUser]);
+    setUser(session.user);
+    setPendingUser(null);
+  }, []);
 
   const cancel2FALogin = useCallback(async () => {
     await supabase.auth.signOut();

@@ -3,11 +3,15 @@ import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { supabase } from '../lib/supabase';
 import { User } from '@supabase/supabase-js';
+import { useAuth } from './useAuth';
+
+// Columns the browser is allowed to read. The TOTP secret is deliberately
+// excluded: verification happens server-side in the verify-2fa function.
+const CLIENT_SETTINGS_COLUMNS = 'id, user_id, is_enabled, backup_codes, created_at, updated_at';
 
 export interface TwoFactorSettings {
   id: string;
   user_id: string;
-  secret: string;
   is_enabled: boolean;
   backup_codes: string[];
   created_at: string;
@@ -27,7 +31,10 @@ async function hashBackupCodes(codes: string[]): Promise<string[]> {
   return Promise.all(codes.map(hashBackupCode));
 }
 
-export const use2FA = (user: User | null) => {
+export const use2FA = (userOverride?: User | null) => {
+  const { user: sessionUser } = useAuth();
+  const user = userOverride !== undefined ? userOverride : sessionUser;
+
   const [settings, setSettings] = useState<TwoFactorSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
@@ -43,7 +50,7 @@ export const use2FA = (user: User | null) => {
     try {
       const { data, error } = await supabase
         .from('user_2fa_settings')
-        .select('*')
+        .select(CLIENT_SETTINGS_COLUMNS)
         .eq('user_id', user.id)
         .maybeSingle();
 
@@ -82,63 +89,55 @@ export const use2FA = (user: User | null) => {
   const generateBackupCodes = useCallback(() => {
     const codes: string[] = [];
     for (let i = 0; i < 10; i++) {
-      const bytes = new Uint8Array(8);
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const bytes = new Uint8Array(10);
       crypto.getRandomValues(bytes);
+      // Rejection-free mapping over a 32-character alphabet: each byte's low 5
+      // bits are uniform, so every character carries a full 5 bits of entropy.
       const code = Array.from(bytes)
-        .map(b => b.toString(36).padStart(2, '0'))
-        .join('')
-        .substring(0, 8)
-        .toUpperCase();
+        .map(b => alphabet[b & 31])
+        .join('');
       codes.push(code);
     }
     return codes;
   }, []);
 
+  /**
+   * Only usable during enrolment, when the browser already holds the freshly
+   * generated secret. Sign-in verification never has a secret locally and must
+   * go through verifyWithServer.
+   */
   const verifyToken = useCallback((token: string, secretOverride?: string) => {
-    const secretToUse = secretOverride || settings?.secret;
-    if (!secretToUse) return false;
+    if (!secretOverride) return false;
 
     try {
-      return authenticator.verify({ token, secret: secretToUse });
+      return authenticator.verify({ token, secret: secretOverride });
     } catch (error) {
       console.error('Error verifying token:', error);
       return false;
     }
-  }, [settings]);
+  }, []);
+
+  const verifyWithServer = useCallback(async (code: string, type: 'totp' | 'backup') => {
+    try {
+      const { data, error } = await supabase.functions.invoke('verify-2fa', {
+        body: { code, type },
+      });
+      if (error) return false;
+      return data?.verified === true;
+    } catch (error) {
+      console.error('Error verifying code:', error);
+      return false;
+    }
+  }, []);
 
   const verifyBackupCode = useCallback(async (code: string) => {
-    if (!settings || !user) return false;
-
-    const normalizedCode = code.toUpperCase().trim();
-    const hashedInput = await hashBackupCode(normalizedCode);
-    const isValidCode = settings.backup_codes.includes(hashedInput);
-
-    if (isValidCode) {
-      try {
-        const updatedCodes = settings.backup_codes.filter(c => c !== hashedInput);
-        const { error } = await supabase
-          .from('user_2fa_settings')
-          .update({ backup_codes: updatedCodes })
-          .eq('user_id', user.id)
-          .eq('backup_codes', settings.backup_codes);
-
-        if (error) {
-          if (error.code === 'PGRST116' || error.code === '23505') {
-            return false;
-          }
-          throw error;
-        }
-
-        setSettings(prev => prev ? { ...prev, backup_codes: updatedCodes } : null);
-        return true;
-      } catch (error) {
-        console.error('Error updating backup codes:', error);
-        return false;
-      }
+    const verified = await verifyWithServer(code.toUpperCase().trim(), 'backup');
+    if (verified) {
+      await fetchSettings();
     }
-
-    return false;
-  }, [settings, user]);
+    return verified;
+  }, [verifyWithServer, fetchSettings]);
 
   const enable2FA = useCallback(async (secretToUse: string, token: string) => {
     if (!user) throw new Error('User not authenticated');
@@ -159,7 +158,7 @@ export const use2FA = (user: User | null) => {
           is_enabled: true,
           backup_codes: hashedCodes
         }, { onConflict: 'user_id' })
-        .select()
+        .select(CLIENT_SETTINGS_COLUMNS)
         .single();
 
       if (error) throw error;
@@ -205,7 +204,7 @@ export const use2FA = (user: User | null) => {
         .from('user_2fa_settings')
         .update({ backup_codes: hashedCodes })
         .eq('user_id', user.id)
-        .select()
+        .select(CLIENT_SETTINGS_COLUMNS)
         .single();
 
       if (error) throw error;
@@ -233,6 +232,7 @@ export const use2FA = (user: User | null) => {
     generateSecret,
     generateQRCode,
     verifyToken,
+    verifyWithServer,
     verifyBackupCode,
     enable2FA,
     disable2FA,

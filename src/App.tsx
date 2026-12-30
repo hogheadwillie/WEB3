@@ -168,7 +168,6 @@ function App() {
         onVerified={complete2FALogin}
         onCancel={cancel2FALogin}
         userEmail={pendingUser?.email || ''}
-        pendingUser={pendingUser}
       />
     );
   }
@@ -183,17 +182,25 @@ function App() {
         <Route
           path="/"
           element={
-            <AppLayout>
-              <Dashboard />
-            </AppLayout>
+            user ? (
+              <AppLayout>
+                <Dashboard />
+              </AppLayout>
+            ) : (
+              <Navigate to="/login" replace />
+            )
           }
         />
         <Route
           path="/pricing"
           element={
-            <AppLayout>
-              <PricingPage />
-            </AppLayout>
+            user ? (
+              <AppLayout>
+                <PricingPage />
+              </AppLayout>
+            ) : (
+              <Navigate to="/login" replace />
+            )
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />

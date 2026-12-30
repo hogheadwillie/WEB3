@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
     return Response.json({ received: true });
   } catch (error: any) {
     console.error('Error processing webhook:', error);
-    return Response.json({ error: error.message }, { status: 500 });
+    return Response.json({ error: 'Webhook processing failed' }, { status: 500 });
   }
 });
 
@@ -100,6 +100,24 @@ async function handleEvent(event: Stripe.Event) {
           currency,
         } = stripeData as Stripe.Checkout.Session;
 
+        // A webhook can be delivered more than once. Skip the insert when this
+        // checkout session has already been recorded.
+        const { data: existingOrder, error: existingOrderError } = await supabase
+          .from('stripe_orders')
+          .select('id')
+          .eq('checkout_session_id', checkout_session_id)
+          .maybeSingle();
+
+        if (existingOrderError) {
+          console.error('Error checking for an existing order:', existingOrderError);
+          return;
+        }
+
+        if (existingOrder) {
+          console.info(`Order already recorded for session: ${checkout_session_id}`);
+          return;
+        }
+
         // Insert the order into the stripe_orders table
         const { error: orderError } = await supabase.from('stripe_orders').insert({
           checkout_session_id,
@@ -141,7 +159,7 @@ async function syncCustomerFromStripe(customerId: string) {
       const { error: noSubError } = await supabase.from('stripe_subscriptions').upsert(
         {
           customer_id: customerId,
-          subscription_status: 'not_started',
+          status: 'not_started',
         },
         {
           onConflict: 'customer_id',
@@ -152,6 +170,10 @@ async function syncCustomerFromStripe(customerId: string) {
         console.error('Error updating subscription status:', noSubError);
         throw new Error('Failed to update subscription status in database');
       }
+
+      // Nothing further to sync: returning here also avoids dereferencing an
+      // undefined subscription below.
+      return;
     }
 
     // assumes that a customer can only have a single subscription

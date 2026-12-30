@@ -1,0 +1,17 @@
+{
+  "projectId": "56246357",
+  "functions": {
+    "stripe-checkout": {
+      "hasChanged": true,
+      "hash": "e580c91d4f077d3dcba3c9659b88f9c71783acbc11b9f122f5f05f23a794e0d0"
+    },
+    "stripe-webhook": {
+      "hasChanged": true,
+      "hash": "36425d126d7e596a08d087f17e820e12fc6a7392eebdf9bf95af10ff9cfd41c6"
+    },
+    "verify-2fa": {
+      "hasChanged": true,
+      "hash": "de1b6d0965e7af52c396f703ddcaa9ef1b4606f28a4079b9fb5af82f4d4f92b7"
+    }
+  }
+}

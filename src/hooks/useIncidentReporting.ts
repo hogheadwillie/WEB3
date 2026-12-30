@@ -26,9 +26,12 @@ export const useIncidentReporting = () => {
 
     try {
       setLoading(true);
+      // Only incidents this person reported or was assigned. The database rules
+      // must enforce the same thing; this is an additional guard, not the only one.
       const { data, error } = await supabase
         .from('security_incidents')
         .select('*')
+        .or(`reported_by.eq.${user.id},assigned_to.eq.${user.id}`)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -49,8 +52,9 @@ export const useIncidentReporting = () => {
       };
       
       setStats(newStats);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      console.error('Failed to load incidents:', err);
+      setError('Unable to load incidents. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -78,7 +82,8 @@ export const useIncidentReporting = () => {
         [incidentId]: commentsWithUserInfo
       }));
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'An unknown error occurred');
+      console.error('Failed to load comments:', err);
+      setError('Unable to load comments. Please try again.');
     }
   }, [user]);
 
@@ -100,8 +105,8 @@ export const useIncidentReporting = () => {
       await fetchIncidents();
       return data;
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
-      setError(msg);
+      console.error('Failed to create incident:', err);
+      setError('Unable to create the incident. Please try again.');
       throw err;
     }
   }, [user, fetchIncidents]);
@@ -127,8 +132,8 @@ export const useIncidentReporting = () => {
 
       await fetchIncidents();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
-      setError(msg);
+      console.error('Failed to update incident:', err);
+      setError('Unable to update the incident. Please try again.');
       throw err;
     }
   }, [user, fetchIncidents]);
@@ -150,8 +155,8 @@ export const useIncidentReporting = () => {
 
       await fetchComments(incidentId);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
-      setError(msg);
+      console.error('Failed to add comment:', err);
+      setError('Unable to add the comment. Please try again.');
       throw err;
     }
   }, [user, fetchComments]);
@@ -169,8 +174,8 @@ export const useIncidentReporting = () => {
 
       await fetchIncidents();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
-      setError(msg);
+      console.error('Failed to assign incident:', err);
+      setError('Unable to assign the incident. Please try again.');
       throw err;
     }
   }, [user, fetchIncidents]);
@@ -188,8 +193,8 @@ export const useIncidentReporting = () => {
 
       await fetchIncidents();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'An unknown error occurred';
-      setError(msg);
+      console.error('Failed to delete incident:', err);
+      setError('Unable to delete the incident. Please try again.');
       throw err;
     }
   }, [user, fetchIncidents]);
